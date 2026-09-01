@@ -1,4 +1,4 @@
-"""Facial and hand landmark, skeleton connection, and telemetry visualization module."""
+"""Facial and hand landmark, skeleton connection, bounding box, and telemetry visualization module."""
 
 from typing import List, Optional, Tuple, Union
 import cv2
@@ -6,20 +6,23 @@ from mediapipe.tasks.python.vision import FaceLandmarksConnections, HandLandmark
 import numpy as np
 
 from .config import VisualizerConfig
-from .face_tracker import FaceTrackingResult
+from .face_tracker import FaceResult, FaceTrackingResult
+from .finger_analyzer import FingerState, FingerStates
 from .hand_tracker import HandResult, HandsTrackingResult
 from .tracker_manager import CombinedTrackingResult
 
 
 class Visualizer:
-    """Renders face and hand landmarks, skeleton connections, and telemetry overlays."""
+    """Renders multi-face and multi-hand landmarks, skeleton wireframes, bounding boxes, and finger states."""
 
     def __init__(self, config: Optional[VisualizerConfig] = None):
         self._config = config or VisualizerConfig()
         self.show_dots = self._config.initial_show_dots
         self.show_face_mesh = self._config.initial_show_face_mesh
         self.show_hand_connections = self._config.initial_show_hand_connections
+        self.show_boxes = self._config.initial_show_boxes
         self.show_hud = self._config.initial_show_hud
+        self.show_log_panel = getattr(self._config, "initial_show_log_panel", True)
 
         # Cache topology connections for maximum rendering performance
         self._face_tesselation = list(FaceLandmarksConnections.FACE_LANDMARKS_TESSELATION)
@@ -53,6 +56,20 @@ class Visualizer:
         self.show_hand_connections = not self.show_hand_connections
         return self.show_hand_connections
 
+    def toggle_bounding_boxes(self) -> bool:
+        """Toggles bounding boxes and entity identifier tags."""
+        self.show_boxes = not self.show_boxes
+        return self.show_boxes
+
+    def toggle_boxes(self) -> bool:
+        """Alias for toggle_bounding_boxes."""
+        return self.toggle_bounding_boxes()
+
+    def toggle_log_panel(self) -> bool:
+        """Toggles visibility of the right-side Live Detection Log panel."""
+        self.show_log_panel = not self.show_log_panel
+        return self.show_log_panel
+
     def toggle_hud(self) -> bool:
         """Toggles HUD information overlay."""
         self.show_hud = not self.show_hud
@@ -63,6 +80,7 @@ class Visualizer:
         frame: np.ndarray,
         tracking_result: Union[CombinedTrackingResult, FaceTrackingResult],
         fps: float = 0.0,
+        log_panel_canvas: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """Renders enabled visualizations onto the given frame.
 
@@ -70,9 +88,10 @@ class Visualizer:
             frame: Input BGR video frame.
             tracking_result: CombinedTrackingResult (or standalone FaceTrackingResult).
             fps: Smoothed frames-per-second metric.
+            log_panel_canvas: Optional right-side log panel canvas to composite horizontally.
 
         Returns:
-            The annotated BGR frame.
+            The annotated BGR frame (or composite side-by-side frame).
         """
         # Unpack result structure (support both unified and standalone)
         if isinstance(tracking_result, CombinedTrackingResult):
@@ -86,73 +105,139 @@ class Visualizer:
 
         output_frame = frame
 
-        # 1. Render Face Mesh if enabled
-        if self.show_face_mesh and face_res.detected:
-            output_frame = self._draw_face_mesh(output_frame, face_res.pixel_landmarks)
+        # -------------------------------------------------------------
+        # 1. Render Multi-Face Overlays
+        # -------------------------------------------------------------
+        if face_res.detected and face_res.faces:
+            # Face Mesh Wireframe
+            if self.show_face_mesh:
+                output_frame = self._draw_face_meshes(output_frame, face_res.faces)
 
-        # 2. Render Face Dots if enabled
-        if self.show_dots and face_res.detected:
-            output_frame = self._draw_face_dots(output_frame, face_res.pixel_landmarks)
+            # Face Landmark Dots
+            if self.show_dots:
+                output_frame = self._draw_face_dots(output_frame, face_res.faces)
 
-        # 3. Render Hand Skeleton Connections if enabled
-        if self.show_hand_connections and hands_res.detected:
-            output_frame = self._draw_hand_connections(output_frame, hands_res.hands)
+            # Face Bounding Boxes & Tracking IDs
+            if self.show_boxes and self._config.show_face_boxes:
+                output_frame = self._draw_face_boxes(output_frame, face_res.faces)
 
-        # 4. Render Hand Landmark Dots if enabled
-        if self.show_dots and hands_res.detected:
-            output_frame = self._draw_hand_dots(output_frame, hands_res.hands)
+        # -------------------------------------------------------------
+        # 2. Render Multi-Hand Overlays
+        # -------------------------------------------------------------
+        if hands_res.detected and hands_res.hands:
+            # Hand Skeleton Bones
+            if self.show_hand_connections:
+                output_frame = self._draw_hand_connections(output_frame, hands_res.hands)
 
-        # 5. Render Hand Left / Right Labels
-        if hands_res.detected:
-            output_frame = self._draw_hand_labels(output_frame, hands_res.hands)
+            # Hand Landmark Dots
+            if self.show_dots:
+                output_frame = self._draw_hand_dots(output_frame, hands_res.hands)
 
-        # 6. Render Diagnostic Telemetry HUD
+            # Hand Bounding Boxes (Optional)
+            if self.show_boxes and self._config.show_hand_boxes:
+                output_frame = self._draw_hand_boxes(output_frame, hands_res.hands)
+
+            # Handedness Tags & Finger State Badges
+            output_frame = self._draw_hand_labels_and_states(output_frame, hands_res.hands)
+
+        # -------------------------------------------------------------
+        # 3. Diagnostic Telemetry HUD
+        # -------------------------------------------------------------
         if self.show_hud:
             output_frame = self._draw_hud(output_frame, face_res, hands_res, mode_name, fps)
 
+        # -------------------------------------------------------------
+        # 4. Composite with Right-Side Live Log Panel
+        # -------------------------------------------------------------
+        if self.show_log_panel and log_panel_canvas is not None:
+            # Match heights if canvas height differs
+            if log_panel_canvas.shape[0] != output_frame.shape[0]:
+                log_panel_canvas = cv2.resize(
+                    log_panel_canvas,
+                    (log_panel_canvas.shape[1], output_frame.shape[0]),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            output_frame = np.hstack([output_frame, log_panel_canvas])
+
         return output_frame
 
-    def _draw_face_mesh(
-        self,
-        frame: np.ndarray,
-        faces_pixel_landmarks: List[List[Tuple[int, int]]],
-    ) -> np.ndarray:
-        """Draws facial mesh lines connecting facial landmark points."""
+    def _draw_face_meshes(self, frame: np.ndarray, faces: List[FaceResult]) -> np.ndarray:
+        """Draws facial mesh lines for all detected faces."""
         mesh_color = self._config.face_mesh_color
         mesh_thickness = self._config.face_mesh_thickness
 
-        for face_pts in faces_pixel_landmarks:
-            num_pts = len(face_pts)
+        for face in faces:
+            pts = face.pixel_landmarks
+            num_pts = len(pts)
             for conn in self._face_tesselation:
                 if conn.start < num_pts and conn.end < num_pts:
-                    pt1 = face_pts[conn.start]
-                    pt2 = face_pts[conn.end]
+                    pt1 = pts[conn.start]
+                    pt2 = pts[conn.end]
                     cv2.line(frame, pt1, pt2, mesh_color, mesh_thickness, cv2.LINE_AA)
 
         return frame
 
-    def _draw_face_dots(
-        self,
-        frame: np.ndarray,
-        faces_pixel_landmarks: List[List[Tuple[int, int]]],
-    ) -> np.ndarray:
-        """Draws anti-aliased circles at each facial landmark position."""
-        dot_color = self._config.face_dot_color
+    def _draw_face_dots(self, frame: np.ndarray, faces: List[FaceResult]) -> np.ndarray:
+        """Draws landmark dots for all detected faces with entity-distinct colors."""
         dot_radius = self._config.face_dot_radius
         dot_thickness = self._config.face_dot_thickness
+        palette = self._config.face_palette
 
-        for face_pts in faces_pixel_landmarks:
-            for pt in face_pts:
-                cv2.circle(frame, pt, dot_radius, dot_color, dot_thickness, cv2.LINE_AA)
+        for face in faces:
+            color = palette[(face.face_id - 1) % len(palette)] if palette else self._config.face_dot_color
+            for pt in face.pixel_landmarks:
+                cv2.circle(frame, pt, dot_radius, color, dot_thickness, cv2.LINE_AA)
 
         return frame
 
-    def _draw_hand_connections(
-        self,
-        frame: np.ndarray,
-        hands: List[HandResult],
-    ) -> np.ndarray:
-        """Draws skeletal bone lines connecting hand landmarks."""
+    def _draw_face_boxes(self, frame: np.ndarray, faces: List[FaceResult]) -> np.ndarray:
+        """Draws bounding boxes and session tracking ID headers for each face."""
+        h, w = frame.shape[:2]
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.45
+        font_thickness = 1
+        palette = self._config.face_palette
+
+        for face in faces:
+            bx, by, bw, bh = face.bounding_box
+            if bw <= 0 or bh <= 0:
+                continue
+
+            color = palette[(face.face_id - 1) % len(palette)] if palette else (255, 200, 0)
+
+            # Draw outer bounding rectangle
+            cv2.rectangle(frame, (bx, by), (bx + bw, by + bh), color, self._config.box_thickness, cv2.LINE_AA)
+
+            # Tag text: "Face #1"
+            tag_text = f"Face #{face.face_id}"
+            (tw, th), baseline = cv2.getTextSize(tag_text, font, font_scale, font_thickness)
+
+            tag_x1, tag_y1 = bx, max(0, by - th - 8)
+            tag_x2, tag_y2 = bx + tw + 10, by
+
+            if tag_x1 >= 0 and tag_y1 >= 0 and tag_x2 < w and tag_y2 < h:
+                # Semi-transparent tag background
+                sub = frame[tag_y1:tag_y2, tag_x1:tag_x2]
+                bg = np.full(sub.shape, (25, 25, 25), dtype=np.uint8)
+                cv2.addWeighted(sub, 0.3, bg, 0.7, 0, sub)
+                frame[tag_y1:tag_y2, tag_x1:tag_x2] = sub
+                cv2.rectangle(frame, (tag_x1, tag_y1), (tag_x2, tag_y2), color, 1, cv2.LINE_AA)
+
+            cv2.putText(
+                frame,
+                tag_text,
+                (bx + 5, by - 4),
+                font,
+                font_scale,
+                color,
+                font_thickness,
+                cv2.LINE_AA,
+            )
+
+        return frame
+
+    def _draw_hand_connections(self, frame: np.ndarray, hands: List[HandResult]) -> np.ndarray:
+        """Draws skeletal bone lines connecting hand landmarks for all hands."""
         conn_color = self._config.hand_connection_color
         conn_thickness = self._config.hand_connection_thickness
 
@@ -167,12 +252,8 @@ class Visualizer:
 
         return frame
 
-    def _draw_hand_dots(
-        self,
-        frame: np.ndarray,
-        hands: List[HandResult],
-    ) -> np.ndarray:
-        """Draws landmark dots on detected hands."""
+    def _draw_hand_dots(self, frame: np.ndarray, hands: List[HandResult]) -> np.ndarray:
+        """Draws landmark dots on all detected hands."""
         dot_color = self._config.hand_dot_color
         dot_radius = self._config.hand_dot_radius
         dot_thickness = self._config.hand_dot_thickness
@@ -183,61 +264,74 @@ class Visualizer:
 
         return frame
 
-    def _draw_hand_labels(
-        self,
-        frame: np.ndarray,
-        hands: List[HandResult],
-    ) -> np.ndarray:
-        """Draws stylish Left/Right handedness tags near the wrist of each detected hand."""
+    def _draw_hand_boxes(self, frame: np.ndarray, hands: List[HandResult]) -> np.ndarray:
+        """Draws optional bounding boxes around detected hands."""
+        for hand in hands:
+            bx, by, bw, bh = hand.bounding_box
+            if bw > 0 and bh > 0:
+                accent = (
+                    self._config.left_hand_accent
+                    if hand.handedness.lower() == "left"
+                    else self._config.right_hand_accent
+                )
+                cv2.rectangle(frame, (bx, by), (bx + bw, by + bh), accent, 1, cv2.LINE_AA)
+        return frame
+
+    def _draw_hand_labels_and_states(self, frame: np.ndarray, hands: List[HandResult]) -> np.ndarray:
+        """Draws stylish Left/Right tags and finger state summaries near the wrist/palm."""
         h, w = frame.shape[:2]
         font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.5
-        font_thickness = 1
 
         for hand in hands:
             if not hand.wrist:
                 continue
 
-            # Position tag slightly above or below the wrist
             wx, wy = hand.wrist.as_pixel_tuple()
-            label_text = f"{hand.handedness.upper()} ({int(hand.confidence * 100)}%)"
-
-            # Determine accent color
             accent = (
                 self._config.left_hand_accent
                 if hand.handedness.lower() == "left"
                 else self._config.right_hand_accent
             )
 
-            (tw, th), baseline = cv2.getTextSize(label_text, font, font_scale, font_thickness)
-            bx = max(10, min(w - tw - 20, wx - int(tw / 2)))
-            by = max(th + 15, min(h - 15, wy + 35))
+            # Line 1: "LEFT #1 (98%)"
+            title_text = f"{hand.handedness.upper()} #{hand.hand_id} ({int(hand.confidence * 100)}%)"
 
-            # Draw label background pill
-            pad_x, pad_y = 8, 5
-            rect_x1, rect_y1 = bx - pad_x, by - th - pad_y
-            rect_x2, rect_y2 = bx + tw + pad_x, by + baseline + pad_y
+            # Line 2: Finger States summary "T:O I:O M:C R:C P:C (3 Open)"
+            state_text = ""
+            if self._config.show_finger_states and hand.finger_states is not None:
+                fs: FingerStates = hand.finger_states
+                state_text = f"{fs.as_short_summary()} ({fs.open_count} Open)"
 
-            # Ensure valid slicing
-            if rect_x1 >= 0 and rect_y1 >= 0 and rect_x2 < w and rect_y2 < h:
-                sub = frame[rect_y1:rect_y2, rect_x1:rect_x2]
+            font_scale_title = 0.46
+            font_scale_states = 0.40
+            (tw1, th1), b1 = cv2.getTextSize(title_text, font, font_scale_title, 1)
+            tw2, th2 = (0, 0)
+            if state_text:
+                (tw2, th2), _ = cv2.getTextSize(state_text, font, font_scale_states, 1)
+
+            box_w = max(tw1, tw2) + 16
+            box_h = th1 + (th2 + 8 if state_text else 0) + 12
+
+            # Anchor box safely near wrist
+            bx = max(10, min(w - box_w - 10, wx - box_w // 2))
+            by = max(10, min(h - box_h - 10, wy + 25))
+
+            # Render background pill
+            sub = frame[by : by + box_h, bx : bx + box_w]
+            if sub.shape[0] > 0 and sub.shape[1] > 0:
                 bg = np.full(sub.shape, self._config.hand_label_bg_color, dtype=np.uint8)
-                cv2.addWeighted(sub, 0.3, bg, 0.7, 0, sub)
-                frame[rect_y1:rect_y2, rect_x1:rect_x2] = sub
-                # Border accent
-                cv2.rectangle(frame, (rect_x1, rect_y1), (rect_x2, rect_y2), accent, 1, cv2.LINE_AA)
+                cv2.addWeighted(sub, 0.25, bg, 0.75, 0, sub)
+                frame[by : by + box_h, bx : bx + box_w] = sub
+                cv2.rectangle(frame, (bx, by), (bx + box_w, by + box_h), accent, 1, cv2.LINE_AA)
 
-            # Draw text
-            cv2.putText(
-                frame,
-                label_text,
-                (bx, by),
-                font,
-                font_scale,
-                accent,
-                font_thickness,
-                cv2.LINE_AA,
-            )
+            # Draw Title
+            y_cursor = by + th1 + 4
+            cv2.putText(frame, title_text, (bx + 8, y_cursor), font, font_scale_title, accent, 1, cv2.LINE_AA)
+
+            # Draw Finger States
+            if state_text:
+                y_cursor += th2 + 6
+                cv2.putText(frame, state_text, (bx + 8, y_cursor), font, font_scale_states, (220, 220, 220), 1, cv2.LINE_AA)
 
         return frame
 
@@ -249,25 +343,33 @@ class Visualizer:
         mode_name: str,
         fps: float,
     ) -> np.ndarray:
-        """Draws unified diagnostic HUD panel with performance and detection telemetry."""
+        """Draws unified multi-entity diagnostic HUD panel."""
         h, w = frame.shape[:2]
 
-        face_str = (
-            f"YES ({face_res.total_landmarks_per_face} pts)"
-            if face_res.detected
-            else "NO"
-        )
+        # Face summary string
+        if face_res.detected and face_res.faces:
+            face_ids = ", ".join([f"#{f.face_id}" for f in face_res.faces])
+            face_str = f"{face_res.num_faces} [{face_ids}]"
+        else:
+            face_str = "None"
 
-        left_str = "YES" if hands_res.left_hand else "NO"
-        right_str = "YES" if hands_res.right_hand else "NO"
-        hands_str = f"{hands_res.num_hands} (Left: {left_str}, Right: {right_str})"
+        # Hands summary string
+        if hands_res.detected and hands_res.hands:
+            hand_summaries = []
+            for hnd in hands_res.hands:
+                h_type = "L" if hnd.handedness.lower() == "left" else "R"
+                open_cnt = f"{hnd.finger_states.open_count}O" if hnd.finger_states else ""
+                hand_summaries.append(f"{h_type}#{hnd.hand_id} {open_cnt}".strip())
+            hands_str = f"{hands_res.num_hands} [{', '.join(hand_summaries)}]"
+        else:
+            hands_str = "None"
 
         lines = [
-            f"Mode: {mode_name} | FPS: {fps:.1f}",
-            f"Face: {face_str}",
+            f"PyGarage Multi-Vision | Mode: {mode_name} | FPS: {fps:.1f}",
+            f"Faces: {face_str}",
             f"Hands: {hands_str}",
-            f"Dots: {'ON' if self.show_dots else 'OFF'} | Face Mesh: {'ON' if self.show_face_mesh else 'OFF'} | Hand Bones: {'ON' if self.show_hand_connections else 'OFF'}",
-            "[T] Mode  [M] Face Mesh  [C] Hand Bones  [D] Dots  [F] HUD  [R] Reset  [Q] Exit",
+            f"Dots: {'ON' if self.show_dots else 'OFF'} | Mesh: {'ON' if self.show_face_mesh else 'OFF'} | Bones: {'ON' if self.show_hand_connections else 'OFF'} | Boxes: {'ON' if self.show_boxes else 'OFF'}",
+            "[T] Mode  [M] Mesh  [C] Bones  [B] Boxes  [D] Dots  [F] HUD  [R] Reset  [Q] Exit",
         ]
 
         # HUD Geometry
@@ -276,7 +378,7 @@ class Visualizer:
         font_thickness = self._config.font_thickness
         line_spacing = int(22 * font_scale / 0.52)
         pad_x, pad_y = 12, 10
-        panel_w = 475
+        panel_w = 510
         panel_h = pad_y * 2 + len(lines) * line_spacing
 
         # Ensure panel fits on frame

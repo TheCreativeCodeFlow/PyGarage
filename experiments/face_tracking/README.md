@@ -1,88 +1,118 @@
-# Face & Hand Tracking
+# Multi-Face & Multi-Hand Tracking with Live Telemetry Stream
 
 ## Objective
 
-This experiment in **PyGarage** is a unified, real-time computer-vision pipeline that concurrently tracks:
+This experiment in **PyGarage** is an advanced, real-time computer-vision pipeline that concurrently detects, tracks, and analyzes:
 
-* **Face** (478 dense 3D facial landmarks and contours)
-* **Left Hand** (21 3D skeletal landmarks + handedness classification)
-* **Right Hand** (21 3D skeletal landmarks + handedness classification)
+* **Multiple Human Faces** (up to 4+ faces concurrently, each with 478 3D landmarks, bounding boxes, and session tracking IDs)
+* **Multiple Hands** (up to 4+ hands concurrently, each with 21 3D skeletal landmarks, left/right classification, and session tracking IDs)
+* **Orientation-Invariant Finger State Analysis** (discrete `OPEN` / `CLOSED` estimation for thumb, index, middle, ring, pinky per hand)
+* **Live In-Memory Detection Log & Telemetry Panel** (real-time, transient event stream showing state changes on the right side of the window)
 
-The goal is to maintain high-precision, low-latency tracking and anti-aliased visual overlays using OpenCV and MediaPipe Tasks, with independent module execution and dynamic mode switching.
+---
+
+## Live Detection Telemetry & Privacy Guarantee
+
+> **PyGarage provides a real-time event stream showing meaningful state transitions detected by the vision pipeline. The telemetry exists only in memory for the current application session and is never persisted.**
+
+### Strict Privacy Architecture:
+* **ABSOLUTELY NO PERSISTENT DATA STORAGE**: No files, no SQLite/databases, no CSVs, no JSON logs, no network telemetry, no analytics.
+* **No Image Storage**: No camera frames, screenshots, or landmark coordinates are saved to disk.
+* **In-Memory Bounded Buffer**: All session events live inside a bounded FIFO queue (`collections.deque(maxlen=100)`) in Python memory.
+* **Instant Vanish on Exit**: When the application closes, all session history is completely discarded.
 
 ---
 
 ## Current Capabilities
 
-* **Real-time Face Tracking**: 478 3D landmark points including iris geometry and facial contour mesh.
-* **Real-time Hand Tracking**: Up to 2 hands tracked concurrently across frames in `VIDEO` mode.
-* **Left / Right Hand Classification**: Automatic handedness detection with mirror-compensation.
-* **Combined Pipeline**: Face and both hands tracked simultaneously without mutual interference.
-* **Dynamic Tracking Modes**: Cycle seamlessly between `Face + Hands`, `Face Only`, and `Hands Only` at runtime.
-* **Rich Visual Overlays**: Independent toggles for landmark dots, face mesh wireframe, hand skeleton bones, and handedness tags.
-* **Telemetry HUD**: Real-time FPS, active tracking mode, and face/hand presence indicators.
+* **Multi-Face Landmark Tracking**: Detects and tracks multiple faces independently with 478 dense 3D points per face.
+* **Face Bounding Boxes & Session IDs**: Derives tight bounding boxes and session-scoped labels (`Face #1`, `Face #2`, etc.) with palette-distinct accents.
+* **Multi-Hand Landmark Tracking**: Detects and tracks up to 4 hands concurrently in `VIDEO` mode.
+* **Left / Right Hand Classification**: Automatic handedness detection with camera selfie mirror-compensation (`LEFT #1`, `RIGHT #2`).
+* **3D Geometric Finger State Analysis**: Calculates independent `OPEN` / `CLOSED` states for all 5 fingers on every hand using 3D Euclidean distances and joint straightness angles normalized by palm dimension ($L_{\text{palm}}$). Invariant to 3D hand rotation, tilting, and camera distance.
+* **Live Detection Log Panel**: Right-side panel rendering timestamped events (`SYSTEM`, `FACE`, `HAND`, `FINGER`, `PERFORMANCE`, `TRACKING`) and live current-state statistics.
+* **Zero Frame-by-Frame Spam**: State-transition event detector ensures logs are only generated when an entity appears, disappears, or a finger changes state.
+* **Dynamic Tracking Modes**: Seamlessly switch between `Face + Hands`, `Face Only`, and `Hands Only` at runtime with hotkey `T`.
+
+---
+
+## UI Layout
+
+The application renders a unified widescreen interface with the camera view on the left and the telemetry panel on the right:
+
+```text
+┌───────────────────────────────────────┬──────────────────────────┐
+│                                       │   LIVE DETECTION LOG     │
+│                                       │   ● LIVE | NOT SAVED     │
+│                                       │   [RUNNING] [AUTO-SCROLL]│
+│                                       │                          │
+│             CAMERA VIEW               │   22:29:01 SYSTEM        │
+│                                       │   Tracking initialized   │
+│       Face + Hand Landmarks           │                          │
+│                                       │   22:29:02 FACE          │
+│       Bounding Boxes & Mesh           │   Face #1 detected       │
+│                                       │                          │
+│                                       │   22:29:03 HAND          │
+│                                       │   Left hand #1 detected  │
+│                                       │                          │
+│                                       │   22:29:04 FINGER        │
+│                                       │   Left Hand #1 —         │
+│                                       │     Index → OPEN         │
+│                                       │                          │
+│                                       │   CURRENT STATE          │
+│                                       │   Mode: Face + Hands     │
+│                                       │   Faces: 1  |  Hands: 1  │
+│ FPS: 58.7                             │   FPS: 58.7              │
+└───────────────────────────────────────┴──────────────────────────┘
+```
 
 ---
 
 ## Technologies
 
 * **Python 3.9+** (Primary language)
-* **OpenCV (`cv2`)**: Hardware camera capture, image transformations, rendering primitives, display window, and keyboard interaction.
-* **MediaPipe Tasks (`FaceLandmarker` & `HandLandmarker`)**: Deep learning vision models running in `VIDEO` mode with CPU / XNNPACK delegation for jitter-free tracking.
-* **NumPy**: Buffer manipulations and array operations.
+* **OpenCV (`cv2`)**: Video capture, image processing, UI overlay rendering, and composite window display.
+* **MediaPipe Tasks (`FaceLandmarker` & `HandLandmarker`)**: Machine learning models in `VIDEO` mode with CPU / XNNPACK acceleration.
+* **NumPy**: Buffer manipulations and vector geometry.
 
 ---
 
 ## Architecture
 
 ```text
-Webcam
-  ↓
-OpenCV Capture (Camera)
-  ↓
-BGR Frame Buffer (NumPy)
-  ↓
-Tracker Manager
-  ├── Face Tracker (MediaPipe Face Landmarker - 478 pts)
-  └── Hand Tracker (MediaPipe Hand Landmarker - 21 pts / hand)
-  ↓
-Combined Tracking Results (Dataclasses)
-  ↓
-Visualization Layer (Dots, Face Mesh, Hand Bones, Labels, HUD)
-  ↓
-OpenCV HighGUI Window Display
+                         CAMERA
+                           │
+                           ▼
+                         OpenCV
+                           │
+                           ▼
+                    Tracker Manager
+                    ┌──────┴──────┐
+                    ▼             ▼
+              Face Tracker    Hand Tracker
+                    ▼             ▼
+             Face Landmarks   Hand Landmarks
+                                  ▼
+                           Finger Analyzer
+                    └──────┬──────┘
+                           ▼
+                    Tracking Result
+                           │
+                ┌──────────┴──────────┐
+                ▼                     ▼
+           Visualizer            Event Detector
+                │                     ▼
+                │                Live Logger (deque)
+                │                     ▼
+                │                 Log Panel
+                │                     │
+                └──────────┬──────────┘
+                           ▼ (np.hstack)
+                    OpenCV Window
 ```
 
----
-
-## Architectural Decisions
-
-* **Why is `hand_tracker.py` separate from `face_tracker.py`?**
-  Each tracking model encapsulates distinct input requirements, model weights, and output topologies. Keeping them separated allows either model to be tested, benchmarked, or upgraded independently without touching the other.
-* **Why is `tracker_manager.py` needed?**
-  The application needs a single unified interface that coordinates multiple independent tracking systems, routes video frames, and manages runtime tracking mode switching (`Face + Hands`, `Face Only`, `Hands Only`).
-* **Why is visualization decoupled?**
-  Tracking models produce structured mathematical data (`HandLandmark`, `FaceTrackingResult`), while the visualizer decides how that data is rendered. This keeps the vision pipeline clean and testable without GUI dependencies.
-
----
-
-## Landmark Topologies & Data Structures
-
-### Face Landmarks (478 Points)
-* 468 facial mesh landmarks covering contours, lips, eyes, eyebrows, nose, and cheeks.
-* 10 iris landmarks (5 per eye) for gaze tracking.
-
-### Hand Landmarks (21 Points per Hand)
-Each detected hand provides 21 standard keypoints:
-* `0`: Wrist
-* `1-4`: Thumb (CMC, MCP, IP, Tip)
-* `5-8`: Index Finger (MCP, PIP, DIP, Tip)
-* `9-12`: Middle Finger (MCP, PIP, DIP, Tip)
-* `13-16`: Ring Finger (MCP, PIP, DIP, Tip)
-* `17-20`: Pinky Finger (MCP, PIP, DIP, Tip)
-
-> [!NOTE]
-> **Z Coordinate Interpretation**: MediaPipe's landmark $Z$ coordinate represents relative depth (with the wrist / face center as origin) scaled approximately to screen width, rather than true physical metric depth (meters).
+### Separation of Concerns:
+`Tracking ≠ Analysis ≠ Event Detection ≠ Logging ≠ Visualization`
 
 ---
 
@@ -101,7 +131,7 @@ pip install -r requirements.txt
 
 ## Running the Experiment
 
-Launch with default settings (Camera 0, 720p, Face + Hands, mirrored):
+Launch with default settings (Camera 0, 720p, Max 4 Faces, Max 4 Hands, Live Log enabled):
 
 ```bash
 python experiments/face_tracking/main.py
@@ -110,15 +140,21 @@ python experiments/face_tracking/main.py
 ### CLI Arguments
 
 ```bash
-# Start directly in a specific tracking mode
+# Configure maximum tracked entities
+python experiments/face_tracking/main.py --max-faces 2 --max-hands 2
+
+# Hide the live log panel on startup
+python experiments/face_tracking/main.py --no-log-panel
+
+# Start directly in Face Only or Hands Only mode
 python experiments/face_tracking/main.py --mode hands
 python experiments/face_tracking/main.py --mode face
 
-# Custom camera resolution or device index
-python experiments/face_tracking/main.py --camera-id 0 --width 1280 --height 720
+# Custom resolution
+python experiments/face_tracking/main.py --width 1920 --height 1080
 
-# Disable camera selfie mirroring
-python experiments/face_tracking/main.py --no-mirror
+# Disable bounding boxes on startup
+python experiments/face_tracking/main.py --no-boxes
 ```
 
 ---
@@ -127,21 +163,31 @@ python experiments/face_tracking/main.py --no-mirror
 
 | Key | Action | Description |
 | :--- | :--- | :--- |
-| **`T`** | **Cycle Mode** | Cycles through `Face + Hands` $\rightarrow$ `Face Only` $\rightarrow$ `Hands Only`. |
+| **`L`** | **Toggle Log Panel** | Toggles the right-side Live Detection Log panel visibility. |
+| **`P`** | **Pause / Resume Log** | Freezes the visible log feed for inspection while tracking continues. |
+| **`X`** | **Clear Log** | Clears the in-memory log buffer (does not affect tracking). |
+| **`A`** | **Toggle Auto-Scroll** | Toggles automatic scrolling to the latest event. |
+| **`T`** | **Cycle Mode** | Cycles tracking mode: `Face + Hands` $\rightarrow$ `Face Only` $\rightarrow$ `Hands Only`. |
+| **`B`** | **Toggle Boxes** | Toggles bounding boxes and entity identifier headers (`Face #1`, `Face #2`). |
 | **`M`** | **Toggle Face Mesh** | Toggles 468-point facial wireframe tessellation lines. |
 | **`C`** | **Toggle Hand Bones** | Toggles 21-point hand skeleton connection lines. |
-| **`D`** | **Toggle Dots** | Toggles landmark dots for both face and hands. |
-| **`F`** | **Toggle HUD** | Toggles the real-time telemetry HUD overlay. |
-| **`R`** | **Reset** | Re-initializes all MediaPipe tracking states. |
-| **`Q`** / **`ESC`** | **Exit** | Shuts down the pipeline, releases camera, and closes windows. |
+| **`D`** | **Toggle Dots** | Toggles landmark dots on both face and hands. |
+| **`F`** | **Toggle HUD** | Toggles the on-screen diagnostic HUD overlay. |
+| **`R`** | **Reset** | Re-initializes MediaPipe trackers, event detector, and logs. |
+| **`Q`** / **`ESC`** | **Exit** | Shuts down pipeline, releases camera, and closes window. |
+
+---
+
+## Known Limitations
+
+* **Session-Scoped IDs**: `Face #1`, `Face #2`, `Hand #1` identify detection slots in the current frame stream, not persistent biometric identities across re-entries.
+* **Heavy Occlusion**: If hands directly cover a face or overlap each other, tracking confidence may dip momentarily until separated.
+* **Relative Depth ($Z$)**: Landmark $Z$ coordinates are normalized relative model depths with the wrist/face center as origin, not physical millimeter measurements.
 
 ---
 
 ## Future Possibilities
 
-* Gesture recognition (pinch, thumbs up, open palm, peace sign)
-* Finger counting and state estimation (folded vs extended)
-* Virtual mouse / air canvas drawing
-* Hand-to-face spatial interaction (e.g. touching face, covering mouth/eyes)
-* Head and hand 3D pose estimation
-* Augmented reality (AR) face and hand filters
+* **Full Gesture Recognition** (`gesture_recognizer.py` for Fist, Open Palm, Peace, Thumbs Up/Down, Point, Pinch, OK sign)
+* **Face-to-Hand Spatial Association** (associating hands with specific detected persons based on spatial proximity)
+* **Interactive Air Canvas** (drawing on screen via index finger tip)

@@ -1,25 +1,56 @@
-"""Tracker Manager coordinating independent Face and Hand tracking modules."""
+"""Tracker Manager coordinating independent Face, Hand, and Finger Analysis modules."""
 
 import sys
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import List, Optional
 import numpy as np
 
 from .config import FaceTrackerConfig, HandTrackerConfig, TrackingMode
-from .face_tracker import FaceTracker, FaceTrackingResult
-from .hand_tracker import HandTracker, HandsTrackingResult
+from .face_tracker import FaceResult, FaceTracker, FaceTrackingResult
+from .finger_analyzer import FingerAnalyzer
+from .hand_tracker import HandResult, HandTracker, HandsTrackingResult
 
 
 @dataclass
 class CombinedTrackingResult:
-    """Consolidated tracking output for all active models on the current frame."""
+    """Consolidated tracking and analysis output across all active models for a frame."""
     mode: TrackingMode = TrackingMode.FACE_AND_HANDS
     face: FaceTrackingResult = field(default_factory=FaceTrackingResult)
     hands: HandsTrackingResult = field(default_factory=HandsTrackingResult)
 
+    @property
+    def faces(self) -> List[FaceResult]:
+        """Convenience accessor for detected faces."""
+        return self.face.faces
+
+    @property
+    def hands_list(self) -> List[HandResult]:
+        """Convenience accessor for detected hands."""
+        return self.hands.hands
+
+    @property
+    def num_faces(self) -> int:
+        """Total count of detected faces."""
+        return self.face.num_faces
+
+    @property
+    def num_hands(self) -> int:
+        """Total count of detected hands."""
+        return self.hands.num_hands
+
+    @property
+    def face_detected(self) -> bool:
+        """True if at least one face is detected."""
+        return self.face.detected
+
+    @property
+    def hands_detected(self) -> bool:
+        """True if at least one hand is detected."""
+        return self.hands.detected
+
 
 class TrackerManager:
-    """Orchestrates multi-model execution and dynamic tracking mode switching."""
+    """Orchestrates multi-model execution, finger analysis, and dynamic mode switching."""
 
     def __init__(
         self,
@@ -31,9 +62,10 @@ class TrackerManager:
         self._hand_config = hand_config or HandTrackerConfig()
         self._mode = initial_mode
 
-        # Initialize independent trackers
+        # Initialize independent tracking and analysis modules
         self._face_tracker: Optional[FaceTracker] = None
         self._hand_tracker: Optional[HandTracker] = None
+        self._finger_analyzer = FingerAnalyzer()
 
         try:
             self._face_tracker = FaceTracker(self._face_config)
@@ -71,7 +103,7 @@ class TrackerManager:
         timestamp_ms: Optional[int] = None,
         is_mirrored: bool = True,
     ) -> CombinedTrackingResult:
-        """Processes a video frame through active trackers based on the current mode.
+        """Processes a video frame through active trackers and analysis pipelines.
 
         Args:
             frame: Input BGR frame.
@@ -79,20 +111,24 @@ class TrackerManager:
             is_mirrored: Whether the frame has been horizontally mirrored.
 
         Returns:
-            CombinedTrackingResult with face and hand tracking data.
+            CombinedTrackingResult containing all face results, hand results, and finger states.
         """
         face_result = FaceTrackingResult()
         hands_result = HandsTrackingResult()
 
-        # Execute Face Tracker if enabled in current mode
+        # 1. Execute Multi-Face Tracker if enabled in current mode
         if self._mode in (TrackingMode.FACE_AND_HANDS, TrackingMode.FACE_ONLY):
             if self._face_tracker is not None:
                 face_result = self._face_tracker.process_frame(frame, timestamp_ms)
 
-        # Execute Hand Tracker if enabled in current mode
+        # 2. Execute Multi-Hand Tracker if enabled in current mode
         if self._mode in (TrackingMode.FACE_AND_HANDS, TrackingMode.HANDS_ONLY):
             if self._hand_tracker is not None:
                 hands_result = self._hand_tracker.process_frame(frame, timestamp_ms, is_mirrored)
+
+                # 3. Execute Finger State Analysis on all detected hands
+                if hands_result.detected and hands_result.hands:
+                    self._finger_analyzer.analyze_hands(hands_result.hands)
 
         return CombinedTrackingResult(
             mode=self._mode,

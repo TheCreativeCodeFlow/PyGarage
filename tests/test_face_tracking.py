@@ -27,7 +27,7 @@ def test_config_defaults():
     assert app_cfg.camera.target_width == 1280
     assert app_cfg.camera.target_height == 720
     assert app_cfg.camera.mirror is True
-    assert app_cfg.tracker.num_faces == 1
+    assert app_cfg.tracker.num_faces == 4
     assert app_cfg.visualizer.initial_show_dots is True
     assert app_cfg.visualizer.initial_show_mesh is False
     assert app_cfg.visualizer.initial_show_hud is True

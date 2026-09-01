@@ -34,11 +34,14 @@ class HandLandmark:
 
 @dataclass
 class HandResult:
-    """Encapsulates detection and 21-landmark topology for a single hand."""
-    handedness: str  # "Left" or "Right"
-    confidence: float
+    """Encapsulates detection, 21-landmark topology, and finger analysis for a single hand."""
+    hand_id: int = 1  # 1-indexed session tracking identity
+    handedness: str = "Unknown"  # "Left" or "Right"
+    confidence: float = 1.0
     landmarks: List[HandLandmark] = field(default_factory=list)
     pixel_landmarks: List[Tuple[int, int]] = field(default_factory=list)
+    bounding_box: Tuple[int, int, int, int] = (0, 0, 0, 0)  # (x_min, y_min, width, height)
+    finger_states: Optional[any] = None  # Populated with FingerStates by FingerAnalyzer
 
     # Standard MediaPipe 21-landmark topology accessors
     @property
@@ -83,26 +86,32 @@ class HandResult:
 
 @dataclass
 class HandsTrackingResult:
-    """Encapsulates hand tracking outputs for a video frame."""
+    """Encapsulates multi-hand tracking outputs for a video frame."""
     detected: bool = False
     num_hands: int = 0
     hands: List[HandResult] = field(default_factory=list)
 
     @property
+    def left_hands(self) -> List[HandResult]:
+        """Returns all detected Left hands."""
+        return [h for h in self.hands if h.handedness.lower() == "left"]
+
+    @property
+    def right_hands(self) -> List[HandResult]:
+        """Returns all detected Right hands."""
+        return [h for h in self.hands if h.handedness.lower() == "right"]
+
+    @property
     def left_hand(self) -> Optional[HandResult]:
-        """Returns the detected Left hand, if present."""
-        for hand in self.hands:
-            if hand.handedness.lower() == "left":
-                return hand
-        return None
+        """Returns the primary detected Left hand, if present."""
+        lefts = self.left_hands
+        return lefts[0] if lefts else None
 
     @property
     def right_hand(self) -> Optional[HandResult]:
-        """Returns the detected Right hand, if present."""
-        for hand in self.hands:
-            if hand.handedness.lower() == "right":
-                return hand
-        return None
+        """Returns the primary detected Right hand, if present."""
+        rights = self.right_hands
+        return rights[0] if rights else None
 
 
 class HandTracker:
@@ -141,10 +150,31 @@ class HandTracker:
         try:
             self._landmarker = vision.HandLandmarker.create_from_options(options)
             self._last_timestamp_ms = -1
-            print("[HandTracker] MediaPipe Hand Landmarker initialized successfully (RunningMode: VIDEO).")
+            print(f"[HandTracker] MediaPipe Hand Landmarker initialized (Max Hands: {self._config.num_hands}, RunningMode: VIDEO).")
         except Exception as exc:
             print(f"[HandTracker Error] Failed to initialize MediaPipe HandLandmarker: {exc}", file=sys.stderr)
             raise
+
+    @staticmethod
+    def _compute_bounding_box(
+        pixel_landmarks: List[Tuple[int, int]],
+        frame_width: int,
+        frame_height: int,
+        margin: int = 15,
+    ) -> Tuple[int, int, int, int]:
+        """Calculates an expanded bounding box enclosing all hand landmarks."""
+        if not pixel_landmarks:
+            return 0, 0, 0, 0
+
+        xs = [pt[0] for pt in pixel_landmarks]
+        ys = [pt[1] for pt in pixel_landmarks]
+
+        min_x = max(0, min(xs) - margin)
+        min_y = max(0, min(ys) - margin)
+        max_x = min(frame_width - 1, max(xs) + margin)
+        max_y = min(frame_height - 1, max(ys) + margin)
+
+        return min_x, min_y, max(0, max_x - min_x), max(0, max_y - min_y)
 
     def process_frame(
         self,
@@ -152,7 +182,7 @@ class HandTracker:
         timestamp_ms: Optional[int] = None,
         is_mirrored: bool = False,
     ) -> HandsTrackingResult:
-        """Processes an OpenCV BGR video frame and extracts 21 landmarks per hand.
+        """Processes an OpenCV BGR video frame and extracts 21 landmarks per detected hand.
 
         Args:
             frame: Input BGR image as a NumPy ndarray.
@@ -160,7 +190,7 @@ class HandTracker:
             is_mirrored: Whether the frame has been horizontally mirrored.
 
         Returns:
-            HandsTrackingResult containing detected hands and structured landmarks.
+            HandsTrackingResult containing list of HandResult instances.
         """
         if self._landmarker is None or frame is None:
             return HandsTrackingResult()
@@ -187,9 +217,8 @@ class HandTracker:
             return HandsTrackingResult()
 
         if not detection_result or not detection_result.hand_landmarks:
-            return HandsTrackingResult(detected=False, num_hands=0)
+            return HandsTrackingResult(detected=False, num_hands=0, hands=[])
 
-        num_hands = len(detection_result.hand_landmarks)
         hands_list: List[HandResult] = []
 
         for idx, raw_hand_lms in enumerate(detection_result.hand_landmarks):
@@ -231,18 +260,22 @@ class HandTracker:
                 )
                 pixel_coords.append((px, py))
 
+            bbox = self._compute_bounding_box(pixel_coords, width, height)
+
             hands_list.append(
                 HandResult(
+                    hand_id=idx + 1,  # 1-indexed for display
                     handedness=handedness_label,
                     confidence=confidence,
                     landmarks=structured_landmarks,
                     pixel_landmarks=pixel_coords,
+                    bounding_box=bbox,
                 )
             )
 
         return HandsTrackingResult(
             detected=True,
-            num_hands=num_hands,
+            num_hands=len(hands_list),
             hands=hands_list,
         )
 
