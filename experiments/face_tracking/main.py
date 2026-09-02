@@ -19,6 +19,7 @@ from .config import (
     AppConfig,
     CameraConfig,
     FaceTrackerConfig,
+    GestureConfig,
     HandTrackerConfig,
     LogConfig,
     TrackingMode,

@@ -254,3 +254,20 @@ def test_multi_hand_independent_gestures():
 
     assert left_hand.gesture == GestureType.PEACE.value
     assert right_hand.gesture == GestureType.PINCH.value
+
+
+def test_main_cli_argument_parsing(monkeypatch):
+    """Verify main.py parse_arguments and AppConfig generation without NameErrors."""
+    import sys
+    from experiments.face_tracking.main import parse_arguments, map_cli_mode
+    from experiments.face_tracking.config import AppConfig
+
+    monkeypatch.setattr(sys, "argv", ["main.py", "--max-faces", "2", "--max-hands", "2"])
+    args = parse_arguments()
+    assert args.max_faces == 2
+    assert args.max_hands == 2
+    assert args.no_gestures is False
+
+    app_cfg = AppConfig()
+    assert app_cfg.gestures.enabled is True
+
