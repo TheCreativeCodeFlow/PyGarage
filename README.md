@@ -1,53 +1,62 @@
 # PyGarage
 
-**PyGarage** is a Python experimentation laboratory focused on building real-time computer vision, machine learning, and interactive graphics experiments from foundational principles.
+**PyGarage** is a computer vision experimentation laboratory focused on building real-time tracking, machine learning, and interactive graphics systems from foundational principles.
 
 Each experiment is self-contained under `experiments/`, follows clean architectural patterns, and prioritizes readability, stability, and high performance.
 
 ---
 
-## Active Experiments
+## Active Experiments & Interfaces
 
-| [`face_tracking`](experiments/face_tracking/) | Real-time face (478 pts) and multi-hand (21 pts/hand) landmark tracking with left/right detection and skeleton visualization. | Completed (Experiment 1) |
+| Component | Description | Status |
+| :--- | :--- | :--- |
+| [`experiments/face_tracking`](experiments/face_tracking/) | Real-time multi-face (478 pts), multi-hand (21 pts/hand) landmark tracking, finger state analysis, debounced gesture recognition, and in-memory live telemetry log. | Active / Tested |
+| [`frontend`](frontend/) | Futuristic dark laboratory Next.js / React / TypeScript / Tailwind web interface for monitoring and controlling PyGarage computer-vision pipelines. | Active / Next.js 14 |
 
 ---
 
 ## Getting Started
 
-### Prerequisites
+### 1. Python Computer-Vision Pipeline
 
-* Python 3.9+ (tested up to Python 3.14 on macOS Apple Silicon & Linux/Windows)
+#### Prerequisites
+* Python 3.9+ (tested up to Python 3.14 on macOS Apple Silicon, Linux, Windows)
 * A functioning webcam
 
-### Quick Start
+#### Setup & Run
+```bash
+# Set up virtual environment
+python3 -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/TheCreativeCodeFlow/PyGarage.git
-   cd PyGarage
-   ```
+# Install dependencies
+pip install -r requirements.txt
 
-2. Set up a virtual environment:
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-   ```
+# Run multi-entity tracking experiment
+python experiments/face_tracking/main.py
+```
 
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+---
 
-4. Launch an experiment:
-   ```bash
-   python experiments/face_tracking/main.py
-   ```
+### 2. Next.js Vision Lab Web Frontend
+
+#### Prerequisites
+* Node.js 18+ and npm
+
+#### Setup & Run
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) in your browser to view the Vision Lab interface.
 
 ---
 
 ## Engineering Guidelines
 
 * **Incremental Development**: Build and verify components stage by stage.
-* **Minimal Dependencies**: Rely on standard library + targeted core libraries (OpenCV, MediaPipe, NumPy).
+* **Separation of Concerns**: `Tracking ≠ Analysis ≠ Gesture Recognition ≠ Event Detection ≠ Logging ≠ Visualization`.
+* **Zero Persistent Telemetry**: No camera frames, screenshots, or logs are written to disk; all session telemetry lives transiently in memory.
 * **Resource Safety**: Always ensure hardware devices (cameras, file handles, windows) are cleaned up cleanly via context managers and `try...finally` guards.
-* **Readable Pipeline**: Explicit data flow over complex abstractions.

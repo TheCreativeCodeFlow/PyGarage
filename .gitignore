@@ -43,5 +43,15 @@ env/
 .coverage
 htmlcov/
 
-# Temporary models / downloads (optional, but keep default task model if committed)
+# Temporary models / downloads
 *.tmp
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.env*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
