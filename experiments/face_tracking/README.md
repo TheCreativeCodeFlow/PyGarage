@@ -1,4 +1,4 @@
-# Multi-Face & Multi-Hand Tracking with Live Telemetry Stream
+# Multi-Face & Multi-Hand Tracking with Gesture Recognition & Live Telemetry
 
 ## Objective
 
@@ -7,6 +7,7 @@ This experiment in **PyGarage** is an advanced, real-time computer-vision pipeli
 * **Multiple Human Faces** (up to 4+ faces concurrently, each with 478 3D landmarks, bounding boxes, and session tracking IDs)
 * **Multiple Hands** (up to 4+ hands concurrently, each with 21 3D skeletal landmarks, left/right classification, and session tracking IDs)
 * **Orientation-Invariant Finger State Analysis** (discrete `OPEN` / `CLOSED` estimation for thumb, index, middle, ring, pinky per hand)
+* **Geometry-Based Gesture Recognition Engine** (stable detection of Open Palm, Fist, Point, Peace, Three Fingers, Thumbs Up, Thumbs Down, Pinch)
 * **Live In-Memory Detection Log & Telemetry Panel** (real-time, transient event stream showing state changes on the right side of the window)
 
 ---
@@ -30,8 +31,16 @@ This experiment in **PyGarage** is an advanced, real-time computer-vision pipeli
 * **Multi-Hand Landmark Tracking**: Detects and tracks up to 4 hands concurrently in `VIDEO` mode.
 * **Left / Right Hand Classification**: Automatic handedness detection with camera selfie mirror-compensation (`LEFT #1`, `RIGHT #2`).
 * **3D Geometric Finger State Analysis**: Calculates independent `OPEN` / `CLOSED` states for all 5 fingers on every hand using 3D Euclidean distances and joint straightness angles normalized by palm dimension ($L_{\text{palm}}$). Invariant to 3D hand rotation, tilting, and camera distance.
-* **Live Detection Log Panel**: Right-side panel rendering timestamped events (`SYSTEM`, `FACE`, `HAND`, `FINGER`, `PERFORMANCE`, `TRACKING`) and live current-state statistics.
-* **Zero Frame-by-Frame Spam**: State-transition event detector ensures logs are only generated when an entity appears, disappears, or a finger changes state.
+* **Gesture Recognition Engine**: Recognizes 8 standard hand gestures with temporal stabilization:
+  - `OPEN_PALM`: All 5 fingers extended.
+  - `FIST`: All 4 non-thumb fingers closed into palm.
+  - `POINT`: Index finger extended, other fingers closed.
+  - `PEACE`: Index and middle fingers extended in a V-shape.
+  - `THREE_FINGERS`: 3 fingers extended.
+  - `THUMBS_UP`: Thumb pointing vertically upward, other 4 fingers closed.
+  - `THUMBS_DOWN`: Thumb pointing vertically downward, other 4 fingers closed.
+  - `PINCH`: Thumb tip and index tip close together ($d / L_{\text{palm}} < 0.22$).
+* **Live Detection Log Panel**: Right-side panel rendering timestamped events (`SYSTEM`, `FACE`, `HAND`, `FINGER`, `GESTURE`, `PERFORMANCE`, `TRACKING`) and live current-state statistics.
 * **Dynamic Tracking Modes**: Seamlessly switch between `Face + Hands`, `Face Only`, and `Hands Only` at runtime with hotkey `T`.
 
 ---
@@ -49,15 +58,14 @@ The application renders a unified widescreen interface with the camera view on t
 │             CAMERA VIEW               │   22:29:01 SYSTEM        │
 │                                       │   Tracking initialized   │
 │       Face + Hand Landmarks           │                          │
-│                                       │   22:29:02 FACE          │
-│       Bounding Boxes & Mesh           │   Face #1 detected       │
+│       Bounding Boxes & Mesh           │   22:29:02 FACE          │
+│                                       │   Face #1 detected       │
+│       LEFT HAND                       │                          │
+│       T:O I:O M:C R:C P:C             │   22:29:03 HAND          │
+│       Gesture: PEACE                  │   Left hand #1 detected  │
 │                                       │                          │
-│                                       │   22:29:03 HAND          │
-│                                       │   Left hand #1 detected  │
-│                                       │                          │
-│                                       │   22:29:04 FINGER        │
-│                                       │   Left Hand #1 —         │
-│                                       │     Index → OPEN         │
+│                                       │   22:29:04 GESTURE       │
+│                                       │   Left Hand #1 → PEACE   │
 │                                       │                          │
 │                                       │   CURRENT STATE          │
 │                                       │   Mode: Face + Hands     │
@@ -94,6 +102,8 @@ The application renders a unified widescreen interface with the camera view on t
              Face Landmarks   Hand Landmarks
                                   ▼
                            Finger Analyzer
+                                  ▼
+                          Gesture Detector (Debounced)
                     └──────┬──────┘
                            ▼
                     Tracking Result
@@ -102,7 +112,7 @@ The application renders a unified widescreen interface with the camera view on t
                 ▼                     ▼
            Visualizer            Event Detector
                 │                     ▼
-                │                Live Logger (deque)
+                │                Live Logger (In-Memory deque)
                 │                     ▼
                 │                 Log Panel
                 │                     │
@@ -112,7 +122,7 @@ The application renders a unified widescreen interface with the camera view on t
 ```
 
 ### Separation of Concerns:
-`Tracking ≠ Analysis ≠ Event Detection ≠ Logging ≠ Visualization`
+`Tracking ≠ Analysis ≠ Gesture Recognition ≠ Event Detection ≠ Logging ≠ Visualization`
 
 ---
 
@@ -131,7 +141,7 @@ pip install -r requirements.txt
 
 ## Running the Experiment
 
-Launch with default settings (Camera 0, 720p, Max 4 Faces, Max 4 Hands, Live Log enabled):
+Launch with default settings (Camera 0, 720p, Max 4 Faces, Max 4 Hands, Gestures & Live Log enabled):
 
 ```bash
 python experiments/face_tracking/main.py
@@ -142,6 +152,9 @@ python experiments/face_tracking/main.py
 ```bash
 # Configure maximum tracked entities
 python experiments/face_tracking/main.py --max-faces 2 --max-hands 2
+
+# Disable gesture recognition on startup
+python experiments/face_tracking/main.py --no-gestures
 
 # Hide the live log panel on startup
 python experiments/face_tracking/main.py --no-log-panel
@@ -163,7 +176,8 @@ python experiments/face_tracking/main.py --no-boxes
 
 | Key | Action | Description |
 | :--- | :--- | :--- |
-| **`L`** | **Toggle Log Panel** | Toggles the right-side Live Detection Log panel visibility. |
+| **`G`** | **Toggle Gestures** | Toggles hand gesture recognition and on-screen gesture badges. |
+| **`L`** | **Toggle Log Panel** | Shows/hides the right-side Live Detection Log panel. |
 | **`P`** | **Pause / Resume Log** | Freezes the visible log feed for inspection while tracking continues. |
 | **`X`** | **Clear Log** | Clears the in-memory log buffer (does not affect tracking). |
 | **`A`** | **Toggle Auto-Scroll** | Toggles automatic scrolling to the latest event. |
@@ -182,12 +196,4 @@ python experiments/face_tracking/main.py --no-boxes
 
 * **Session-Scoped IDs**: `Face #1`, `Face #2`, `Hand #1` identify detection slots in the current frame stream, not persistent biometric identities across re-entries.
 * **Heavy Occlusion**: If hands directly cover a face or overlap each other, tracking confidence may dip momentarily until separated.
-* **Relative Depth ($Z$)**: Landmark $Z$ coordinates are normalized relative model depths with the wrist/face center as origin, not physical millimeter measurements.
-
----
-
-## Future Possibilities
-
-* **Full Gesture Recognition** (`gesture_recognizer.py` for Fist, Open Palm, Peace, Thumbs Up/Down, Point, Pinch, OK sign)
-* **Face-to-Hand Spatial Association** (associating hands with specific detected persons based on spatial proximity)
-* **Interactive Air Canvas** (drawing on screen via index finger tip)
+* **Extreme Angles**: When hand is viewed purely edge-on (parallel to line of sight), depth uncertainty can occasionally make finger extension detection borderline.

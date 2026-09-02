@@ -23,6 +23,7 @@ class Visualizer:
         self.show_boxes = self._config.initial_show_boxes
         self.show_hud = self._config.initial_show_hud
         self.show_log_panel = getattr(self._config, "initial_show_log_panel", True)
+        self.show_gestures = getattr(self._config, "initial_show_gestures", True)
 
         # Cache topology connections for maximum rendering performance
         self._face_tesselation = list(FaceLandmarksConnections.FACE_LANDMARKS_TESSELATION)
@@ -64,6 +65,11 @@ class Visualizer:
     def toggle_boxes(self) -> bool:
         """Alias for toggle_bounding_boxes."""
         return self.toggle_bounding_boxes()
+
+    def toggle_gestures(self) -> bool:
+        """Toggles hand gesture badge display."""
+        self.show_gestures = not self.show_gestures
+        return self.show_gestures
 
     def toggle_log_panel(self) -> bool:
         """Toggles visibility of the right-side Live Detection Log panel."""
@@ -302,15 +308,26 @@ class Visualizer:
                 fs: FingerStates = hand.finger_states
                 state_text = f"{fs.as_short_summary()} ({fs.open_count} Open)"
 
+            # Line 3: Recognized Gesture "Gesture: PEACE"
+            gesture_text = ""
+            if self.show_gestures and hand.gesture and hand.gesture != "NONE":
+                gesture_display = hand.gesture.replace("_", " ")
+                gesture_text = f"Gesture: {gesture_display}"
+
             font_scale_title = 0.46
             font_scale_states = 0.40
+            font_scale_gesture = 0.42
             (tw1, th1), b1 = cv2.getTextSize(title_text, font, font_scale_title, 1)
             tw2, th2 = (0, 0)
             if state_text:
                 (tw2, th2), _ = cv2.getTextSize(state_text, font, font_scale_states, 1)
+            tw3, th3 = (0, 0)
+            if gesture_text:
+                (tw3, th3), _ = cv2.getTextSize(gesture_text, font, font_scale_gesture, 1)
 
-            box_w = max(tw1, tw2) + 16
-            box_h = th1 + (th2 + 8 if state_text else 0) + 12
+            box_w = max(tw1, tw2, tw3) + 16
+            extra_h = (th2 + 8 if state_text else 0) + (th3 + 8 if gesture_text else 0)
+            box_h = th1 + extra_h + 12
 
             # Anchor box safely near wrist
             bx = max(10, min(w - box_w - 10, wx - box_w // 2))
@@ -332,6 +349,12 @@ class Visualizer:
             if state_text:
                 y_cursor += th2 + 6
                 cv2.putText(frame, state_text, (bx + 8, y_cursor), font, font_scale_states, (220, 220, 220), 1, cv2.LINE_AA)
+
+            # Draw Gesture Badge
+            if gesture_text:
+                y_cursor += th3 + 6
+                gesture_color = getattr(self._config, "gesture_text_color", (255, 255, 100))
+                cv2.putText(frame, gesture_text, (bx + 8, y_cursor), font, font_scale_gesture, gesture_color, 1, cv2.LINE_AA)
 
         return frame
 
@@ -358,8 +381,9 @@ class Visualizer:
             hand_summaries = []
             for hnd in hands_res.hands:
                 h_type = "L" if hnd.handedness.lower() == "left" else "R"
+                g_str = f" ({hnd.gesture})" if hnd.gesture and hnd.gesture != "NONE" else ""
                 open_cnt = f"{hnd.finger_states.open_count}O" if hnd.finger_states else ""
-                hand_summaries.append(f"{h_type}#{hnd.hand_id} {open_cnt}".strip())
+                hand_summaries.append(f"{h_type}#{hnd.hand_id} {open_cnt}{g_str}".strip())
             hands_str = f"{hands_res.num_hands} [{', '.join(hand_summaries)}]"
         else:
             hands_str = "None"
@@ -368,8 +392,8 @@ class Visualizer:
             f"PyGarage Multi-Vision | Mode: {mode_name} | FPS: {fps:.1f}",
             f"Faces: {face_str}",
             f"Hands: {hands_str}",
-            f"Dots: {'ON' if self.show_dots else 'OFF'} | Mesh: {'ON' if self.show_face_mesh else 'OFF'} | Bones: {'ON' if self.show_hand_connections else 'OFF'} | Boxes: {'ON' if self.show_boxes else 'OFF'}",
-            "[T] Mode  [M] Mesh  [C] Bones  [B] Boxes  [D] Dots  [F] HUD  [R] Reset  [Q] Exit",
+            f"Dots: {'ON' if self.show_dots else 'OFF'} | Mesh: {'ON' if self.show_face_mesh else 'OFF'} | Bones: {'ON' if self.show_hand_connections else 'OFF'} | Boxes: {'ON' if self.show_boxes else 'OFF'} | Gestures: {'ON' if self.show_gestures else 'OFF'}",
+            "[T] Mode  [M] Mesh  [C] Bones  [B] Boxes  [G] Gestures  [D] Dots  [F] HUD  [R] Reset  [Q] Exit",
         ]
 
         # HUD Geometry
@@ -378,7 +402,7 @@ class Visualizer:
         font_thickness = self._config.font_thickness
         line_spacing = int(22 * font_scale / 0.52)
         pad_x, pad_y = 12, 10
-        panel_w = 510
+        panel_w = 560
         panel_h = pad_y * 2 + len(lines) * line_spacing
 
         # Ensure panel fits on frame

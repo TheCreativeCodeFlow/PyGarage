@@ -63,6 +63,15 @@ class HandTrackerConfig:
 
 
 @dataclass
+class GestureConfig:
+    """Geometry-based hand gesture recognition settings."""
+    enabled: bool = True
+    debounce_frames: int = 3  # Consecutive agreeing frames required to switch gesture
+    pinch_threshold_ratio: float = 0.22  # Thumb tip to index tip distance / palm size
+    initial_show_gestures: bool = True
+
+
+@dataclass
 class LogConfig:
     """Live in-memory logging and telemetry panel configuration."""
     max_events: int = 100  # Strict in-memory bounded buffer
@@ -87,6 +96,7 @@ class LogConfig:
             "FACE": (255, 200, 0),           # Bright Cyan
             "HAND": (0, 215, 255),           # Bright Amber / Gold
             "FINGER": (0, 255, 128),         # Mint Green
+            "GESTURE": (255, 105, 180),      # Bright Pink / Violet
             "TRACKING": (0, 230, 255),       # Yellow-gold
             "PERFORMANCE": (255, 160, 60),   # Sky blue
         }
@@ -119,11 +129,13 @@ class VisualizerConfig:
     hand_label_bg_color: Tuple[int, int, int] = (40, 40, 40)   # Dark pill background
     left_hand_accent: Tuple[int, int, int] = (0, 255, 128)     # Mint green for Left
     right_hand_accent: Tuple[int, int, int] = (255, 105, 180)  # Pink/Violet for Right
+    gesture_text_color: Tuple[int, int, int] = (255, 255, 100) # Bright yellow-cyan accent
 
     # Bounding Boxes & Entity Tagging
     show_face_boxes: bool = True
     show_hand_boxes: bool = False
     show_finger_states: bool = True
+    show_gestures: bool = True
     box_thickness: int = 1
     box_margin: int = 12
 
@@ -153,6 +165,7 @@ class VisualizerConfig:
     initial_show_boxes: bool = True
     initial_show_hud: bool = True
     initial_show_log_panel: bool = True
+    initial_show_gestures: bool = True
 
     # Backward compatibility properties
     @property
@@ -183,6 +196,7 @@ class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     face_tracker: FaceTrackerConfig = field(default_factory=FaceTrackerConfig)
     hand_tracker: HandTrackerConfig = field(default_factory=HandTrackerConfig)
+    gestures: GestureConfig = field(default_factory=GestureConfig)
     log: LogConfig = field(default_factory=LogConfig)
     visualizer: VisualizerConfig = field(default_factory=VisualizerConfig)
     initial_mode: TrackingMode = TrackingMode.FACE_AND_HANDS

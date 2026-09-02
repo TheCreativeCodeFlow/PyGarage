@@ -101,6 +101,11 @@ def parse_arguments() -> argparse.Namespace:
         help="Hide the right-side Live Detection Log panel on startup.",
     )
     parser.add_argument(
+        "--no-gestures",
+        action="store_true",
+        help="Disable hand gesture recognition by default on startup.",
+    )
+    parser.add_argument(
         "--no-dots",
         action="store_true",
         help="Disable landmark dots by default on startup.",
@@ -142,6 +147,7 @@ def run_experiment(config: AppConfig) -> None:
     print("   [M]          : Toggle face mesh wireframe")
     print("   [C]          : Toggle hand skeleton connections")
     print("   [B]          : Toggle bounding boxes & entity IDs")
+    print("   [G]          : Toggle hand gesture recognition")
     print("   [L]          : Toggle Live Detection Log panel")
     print("   [P]          : Pause / Resume live log stream")
     print("   [X]          : Clear in-memory log buffer")
@@ -161,10 +167,11 @@ def run_experiment(config: AppConfig) -> None:
 
         live_logger.log("SYSTEM", f"Camera initialized ({camera.width}x{camera.height})")
 
-        # Step 2: Initialize Tracker Manager (Multi-Face + Multi-Hand + Finger Analysis)
+        # Step 2: Initialize Tracker Manager (Multi-Face + Multi-Hand + Finger Analysis + Gestures)
         tracker_mgr = TrackerManager(
             face_config=config.face_tracker,
             hand_config=config.hand_tracker,
+            gesture_config=config.gestures,
             initial_mode=config.initial_mode,
         )
         live_logger.log("SYSTEM", f"Tracking initialized (Max {config.face_tracker.num_faces}F/{config.hand_tracker.num_hands}H)")
@@ -239,6 +246,9 @@ def run_experiment(config: AppConfig) -> None:
             elif key in (ord("b"), ord("B")):
                 boxes_state = visualizer.toggle_bounding_boxes()
                 print(f"[Controls] Bounding Boxes: {'ENABLED' if boxes_state else 'DISABLED'}")
+            elif key in (ord("g"), ord("G")):
+                gestures_state = visualizer.toggle_gestures()
+                print(f"[Controls] Hand Gestures: {'ENABLED' if gestures_state else 'DISABLED'}")
             elif key in (ord("l"), ord("L")):
                 panel_state = visualizer.toggle_log_panel()
                 print(f"[Controls] Live Log Panel: {'ENABLED' if panel_state else 'DISABLED'}")
@@ -300,6 +310,10 @@ def main() -> None:
         hand_tracker=HandTrackerConfig(
             num_hands=args.max_hands,
         ),
+        gestures=GestureConfig(
+            enabled=not args.no_gestures,
+            initial_show_gestures=not args.no_gestures,
+        ),
         log=LogConfig(
             initial_show_panel=not args.no_log_panel,
         ),
@@ -309,6 +323,7 @@ def main() -> None:
             initial_show_hand_connections=not args.no_hand_bones,
             initial_show_boxes=not args.no_boxes,
             initial_show_log_panel=not args.no_log_panel,
+            initial_show_gestures=not args.no_gestures,
         ),
         initial_mode=map_cli_mode(args.mode),
     )

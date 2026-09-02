@@ -19,6 +19,7 @@ class EventDetector:
         self._prev_face_ids: Set[int] = set()
         self._prev_hand_keys: Set[str] = set()
         self._prev_finger_states: Dict[str, Dict[str, str]] = {}
+        self._prev_gestures: Dict[str, str] = {}
         self._prev_mode: Optional[TrackingMode] = None
 
     def update(
@@ -72,6 +73,7 @@ class EventDetector:
             h_type, h_id = hkey.split("_", 1)
             logger.log("HAND", f"{h_type} hand #{h_id} lost")
             self._prev_finger_states.pop(hkey, None)
+            self._prev_gestures.pop(hkey, None)
 
         self._prev_hand_keys = curr_hand_keys
 
@@ -99,7 +101,24 @@ class EventDetector:
             self._prev_finger_states[hkey] = curr_states
 
         # -------------------------------------------------------------
-        # 5. Throttled Periodic Performance Telemetry
+        # 5. Hand Gesture State Transitions
+        # -------------------------------------------------------------
+        for hand in curr_hands:
+            if not hand.gesture or hand.gesture == "NONE":
+                continue
+
+            hkey = f"{hand.handedness}_{hand.hand_id}"
+            prev_gesture = self._prev_gestures.get(hkey)
+
+            if prev_gesture != hand.gesture:
+                logger.log(
+                    "GESTURE",
+                    f"{hand.handedness} Hand #{hand.hand_id} → {hand.gesture}",
+                )
+                self._prev_gestures[hkey] = hand.gesture
+
+        # -------------------------------------------------------------
+        # 6. Throttled Periodic Performance Telemetry
         # -------------------------------------------------------------
         now = time.perf_counter()
         if now - self._last_perf_time >= self._perf_interval:
@@ -114,5 +133,6 @@ class EventDetector:
         self._prev_face_ids.clear()
         self._prev_hand_keys.clear()
         self._prev_finger_states.clear()
+        self._prev_gestures.clear()
         self._prev_mode = None
         self._last_perf_time = time.perf_counter()

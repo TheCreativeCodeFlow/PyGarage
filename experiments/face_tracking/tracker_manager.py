@@ -5,9 +5,10 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 import numpy as np
 
-from .config import FaceTrackerConfig, HandTrackerConfig, TrackingMode
+from .config import FaceTrackerConfig, GestureConfig, HandTrackerConfig, TrackingMode
 from .face_tracker import FaceResult, FaceTracker, FaceTrackingResult
 from .finger_analyzer import FingerAnalyzer
+from .gesture_detector import GestureDetector
 from .hand_tracker import HandResult, HandTracker, HandsTrackingResult
 
 
@@ -56,16 +57,19 @@ class TrackerManager:
         self,
         face_config: Optional[FaceTrackerConfig] = None,
         hand_config: Optional[HandTrackerConfig] = None,
+        gesture_config: Optional[GestureConfig] = None,
         initial_mode: TrackingMode = TrackingMode.FACE_AND_HANDS,
     ):
         self._face_config = face_config or FaceTrackerConfig()
         self._hand_config = hand_config or HandTrackerConfig()
+        self._gesture_config = gesture_config or GestureConfig()
         self._mode = initial_mode
 
         # Initialize independent tracking and analysis modules
         self._face_tracker: Optional[FaceTracker] = None
         self._hand_tracker: Optional[HandTracker] = None
         self._finger_analyzer = FingerAnalyzer()
+        self._gesture_detector = GestureDetector(self._gesture_config)
 
         try:
             self._face_tracker = FaceTracker(self._face_config)
@@ -130,6 +134,9 @@ class TrackerManager:
                 if hands_result.detected and hands_result.hands:
                     self._finger_analyzer.analyze_hands(hands_result.hands)
 
+                    # 4. Execute Gesture Recognition with Temporal Stabilization
+                    self._gesture_detector.detect_gestures(hands_result.hands)
+
         return CombinedTrackingResult(
             mode=self._mode,
             face=face_result,
@@ -142,6 +149,7 @@ class TrackerManager:
             self._face_tracker.reset()
         if self._hand_tracker is not None:
             self._hand_tracker.reset()
+        self._gesture_detector.reset()
 
     def close(self) -> None:
         """Releases resources across all trackers."""

@@ -42,6 +42,7 @@ class HandResult:
     pixel_landmarks: List[Tuple[int, int]] = field(default_factory=list)
     bounding_box: Tuple[int, int, int, int] = (0, 0, 0, 0)  # (x_min, y_min, width, height)
     finger_states: Optional[any] = None  # Populated with FingerStates by FingerAnalyzer
+    gesture: Optional[str] = None  # Populated with stable GestureType by GestureDetector
 
     # Standard MediaPipe 21-landmark topology accessors
     @property
