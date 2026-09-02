@@ -32,8 +32,11 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Run multi-entity tracking experiment
+# Option A: Run native OpenCV desktop window
 python experiments/face_tracking/main.py
+
+# Option B: Run Web Streaming Server (Connects to Next.js Frontend)
+python experiments/face_tracking/server.py --port 8000
 ```
 
 ---

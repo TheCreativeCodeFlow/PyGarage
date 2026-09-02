@@ -22,6 +22,7 @@ interface VisionViewportProps {
   state: TrackingState;
   status: ConnectionStatus;
   settings: ControlSettings;
+  streamUrl?: string;
   isSimulating: boolean;
   onToggleSimulate: () => void;
 }
@@ -30,6 +31,7 @@ export const VisionViewport: React.FC<VisionViewportProps> = ({
   state,
   status,
   settings,
+  streamUrl,
   isSimulating,
   onToggleSimulate,
 }) => {
@@ -107,8 +109,24 @@ export const VisionViewport: React.FC<VisionViewportProps> = ({
           <div className="w-1.5 h-1.5 bg-lab-cyan rounded-full" />
         </div>
 
-        {/* Content Mode 1: Connected Real Stream / Simulated Tracking Elements */}
-        {isSimulating || status === "CONNECTED" ? (
+        {/* Content Mode 1: Real-time Connected Backend Video Stream */}
+        {status === "CONNECTED" && streamUrl ? (
+          <div className="relative w-full h-full flex items-center justify-center z-10 select-none overflow-hidden">
+            {/* Live MJPEG Stream Element */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={streamUrl}
+              alt="PyGarage Real-time Vision Stream"
+              className="w-full h-full object-contain pointer-events-none"
+            />
+
+            <div className="absolute bottom-3 left-4 text-[11px] font-mono text-lab-mint bg-lab-panel/90 px-2.5 py-1 rounded border border-lab-mint/40 flex items-center gap-2 shadow-[0_0_10px_rgba(0,255,157,0.2)]">
+              <span className="w-2 h-2 rounded-full bg-lab-mint animate-pulse" />
+              <span className="font-semibold">LIVE PYTHON BACKEND STREAM ACTIVE</span>
+            </div>
+          </div>
+        ) : isSimulating ? (
+          /* Content Mode 2: Simulated Standby Overlays */
           <div className="relative w-full h-full flex items-center justify-center z-10 select-none">
             {/* Synthetic Face Bounding Box & Landmarks Overlay */}
             {settings.faceTracking && state.faces.map((face) => (
@@ -173,11 +191,11 @@ export const VisionViewport: React.FC<VisionViewportProps> = ({
             {/* Simulated Frame Note */}
             <div className="absolute bottom-3 left-4 text-[11px] font-mono text-lab-cyan bg-lab-panel/90 px-2.5 py-1 rounded border border-lab-border flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-lab-cyan animate-ping" />
-              <span>LIVE TRACKING OVERLAY ACTIVE</span>
+              <span>STANDBY SIMULATION ACTIVE</span>
             </div>
           </div>
         ) : (
-          /* Content Mode 2: Standby Screen (Disconnected & not simulating) */
+          /* Content Mode 3: Standby Screen (Disconnected & not simulating) */
           <div className="flex flex-col items-center justify-center text-center p-6 z-20 max-w-md">
             <div className="relative mb-4 flex items-center justify-center">
               <div className="w-16 h-16 rounded-full bg-lab-panel border border-lab-border flex items-center justify-center shadow-lg">
@@ -190,7 +208,7 @@ export const VisionViewport: React.FC<VisionViewportProps> = ({
               STANDBY // AWAITING BACKEND STREAM
             </h3>
             <p className="font-mono text-xs text-lab-muted mb-4 leading-relaxed">
-              Start the Python vision pipeline locally or activate the frontend simulation mode to inspect UI telemetry.
+              Start the Python vision streaming server locally or activate the frontend simulation mode to inspect UI telemetry.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center gap-2">
@@ -203,7 +221,7 @@ export const VisionViewport: React.FC<VisionViewportProps> = ({
               </button>
 
               <code className="text-[11px] font-mono bg-lab-panel px-3 py-1.5 rounded border border-lab-border text-lab-muted">
-                python experiments/face_tracking/main.py
+                python experiments/face_tracking/server.py
               </code>
             </div>
           </div>

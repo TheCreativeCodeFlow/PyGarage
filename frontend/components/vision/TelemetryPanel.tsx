@@ -133,7 +133,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
 
               {/* Category Pill */}
               <span
-                className={`px-1.5 py-0.2 rounded border text-[9px] font-bold tracking-wider whitespace-nowrap ${getCategoryBadgeClass(
+                className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-wider whitespace-nowrap ${getCategoryBadgeClass(
                   ev.category
                 )}`}
               >
@@ -182,7 +182,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                     {hand.handedness} Hand #{hand.id}
                   </span>
                   {hand.gesture && hand.gesture !== "NONE" && (
-                    <span className="px-1.5 py-0.2 text-[9px] font-bold rounded bg-lab-magenta/20 text-lab-magenta border border-lab-magenta/40">
+                    <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-lab-magenta/20 text-lab-magenta border border-lab-magenta/40">
                       {hand.gesture.replace("_", " ")}
                     </span>
                   )}

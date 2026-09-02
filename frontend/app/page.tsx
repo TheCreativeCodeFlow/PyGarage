@@ -113,8 +113,20 @@ export default function VisionLabPage() {
     setSettings((prev) => {
       const updated = { ...prev, ...newSettings };
       // Forward command to backend client
-      if (newSettings.mode) {
+      if (newSettings.mode !== undefined) {
         backendClient.sendCommand({ action: "SET_MODE", payload: newSettings.mode });
+      }
+      if (newSettings.faceMesh !== undefined) {
+        backendClient.sendCommand({ action: "TOGGLE_FACE_MESH" });
+      }
+      if (newSettings.handBones !== undefined) {
+        backendClient.sendCommand({ action: "TOGGLE_HAND_BONES" });
+      }
+      if (newSettings.boundingBoxes !== undefined) {
+        backendClient.sendCommand({ action: "TOGGLE_BOUNDING_BOXES" });
+      }
+      if (newSettings.gestureRecognition !== undefined) {
+        backendClient.sendCommand({ action: "TOGGLE_GESTURES" });
       }
       return updated;
     });
@@ -168,6 +180,7 @@ export default function VisionLabPage() {
             state={trackingState}
             status={status}
             settings={settings}
+            streamUrl={backendClient.getStreamUrl()}
             isSimulating={isSimulating}
             onToggleSimulate={toggleSimulation}
           />

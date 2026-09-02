@@ -141,13 +141,24 @@ pip install -r requirements.txt
 
 ## Running the Experiment
 
+### Option A: Desktop Window (OpenCV GUI)
 Launch with default settings (Camera 0, 720p, Max 4 Faces, Max 4 Hands, Gestures & Live Log enabled):
 
 ```bash
 python experiments/face_tracking/main.py
 ```
 
-### CLI Arguments
+### Option B: Web Streaming Server (Connects to Next.js Frontend)
+Start the FastAPI & WebSocket streaming server to broadcast live frames and telemetry to the web frontend:
+
+```bash
+python experiments/face_tracking/server.py --port 8000
+```
+- **MJPEG Video Stream**: `http://localhost:8000/video_feed`
+- **WebSocket Endpoint**: `ws://localhost:8000/ws`
+- **Health Check**: `http://localhost:8000/health`
+
+### CLI Arguments (Desktop Mode)
 
 ```bash
 # Configure maximum tracked entities
