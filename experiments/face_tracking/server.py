@@ -3,10 +3,12 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional, Set
 import cv2
@@ -35,21 +37,14 @@ from .config import (
     VisualizerConfig,
 )
 from .event_detector import EventDetector
+from .finger_analyzer import FingerState, FingerStates
+from .gesture_detector import GestureType
+from .hand_tracker import HandLandmark, HandResult, HandsTrackingResult
+from .face_tracker import FaceResult, FaceTrackingResult
 from .live_logger import LiveLogger, LogEvent
 from .tracker_manager import CombinedTrackingResult, TrackerManager
 from .utils import FPSCounter
 from .visualizer import Visualizer
-
-app = FastAPI(title="PyGarage Vision Lab Server")
-
-# Allow CORS for Next.js frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 
 class VisionServerManager:
@@ -67,6 +62,7 @@ class VisionServerManager:
         )
 
         self._running = False
+        self._camera_ready = False
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self._latest_jpeg: Optional[bytes] = None
@@ -80,27 +76,35 @@ class VisionServerManager:
         }
         self._active_connections: Set[WebSocket] = set()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._sim_frame_count = 0
 
     def start(self):
         """Starts background tracking thread."""
         if self._running:
             return
 
-        if not self.camera.open():
-            print("[Server Error] Failed to open camera.", file=sys.stderr)
-            return
+        try:
+            self._camera_ready = self.camera.open()
+            if not self._camera_ready:
+                print("[Server Warning] Hardware webcam not accessible. Starting in fallback vision mode.", file=sys.stderr)
+        except Exception as exc:
+            print(f"[Server Warning] Camera open exception: {exc}", file=sys.stderr)
+            self._camera_ready = False
 
-        self.tracker_mgr = TrackerManager(
-            face_config=self.config.face_tracker,
-            hand_config=self.config.hand_tracker,
-            gesture_config=self.config.gestures,
-            initial_mode=self.config.initial_mode,
-        )
+        try:
+            self.tracker_mgr = TrackerManager(
+                face_config=self.config.face_tracker,
+                hand_config=self.config.hand_tracker,
+                gesture_config=self.config.gestures,
+                initial_mode=self.config.initial_mode,
+            )
+        except Exception as exc:
+            print(f"[Server Error] TrackerManager initialization failure: {exc}", file=sys.stderr)
 
         self._running = True
         self._thread = threading.Thread(target=self._capture_and_track_loop, daemon=True)
         self._thread.start()
-        print("[Server] Background vision pipeline started successfully.")
+        print("[Server] Vision pipeline and background loop active.")
 
     def stop(self):
         """Stops background tracking thread and releases resources."""
@@ -120,28 +124,86 @@ class VisionServerManager:
         with self._lock:
             return self._latest_tracking_state
 
+    def _generate_fallback_frame(self, w: int = 1280, h: int = 720) -> np.ndarray:
+        """Generates a high-tech synthetic test pattern when physical webcam is unavailable."""
+        self._sim_frame_count += 1
+        t = self._sim_frame_count * 0.05
+        canvas = np.zeros((h, w, 3), dtype=np.uint8)
+
+        # Draw grid
+        grid_size = 40
+        canvas[:, ::grid_size] = (25, 30, 42)
+        canvas[::grid_size, :] = (25, 30, 42)
+
+        # Center reticle & text
+        cx, cy = w // 2, h // 2
+        cv2.drawMarker(canvas, (cx, cy), (0, 240, 255), cv2.MARKER_CROSS, 24, 1, cv2.LINE_AA)
+        cv2.circle(canvas, (cx, cy), int(60 + 15 * math.sin(t)), (0, 240, 255), 1, cv2.LINE_AA)
+
+        cv2.putText(
+            canvas,
+            "PYGARAGE VISION LAB // STANDBY STREAM",
+            (cx - 240, cy - 80),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 240, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            "Awaiting webcam device feed (Camera ID: 0)...",
+            (cx - 190, cy - 50),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.45,
+            (160, 170, 190),
+            1,
+            cv2.LINE_AA,
+        )
+
+        return canvas
+
     def _capture_and_track_loop(self):
         """Dedicated background thread for camera frame processing."""
         while self._running:
-            success, frame = self.camera.read()
-            if not success or frame is None:
-                time.sleep(0.01)
-                continue
+            frame = None
+            if self._camera_ready:
+                success, cap_frame = self.camera.read()
+                if success and cap_frame is not None:
+                    frame = cap_frame
+                else:
+                    self._camera_ready = False
+
+            if frame is None:
+                # Use fallback synthetic frame if camera isn't providing frames
+                frame = self._generate_fallback_frame(
+                    self.config.camera.target_width,
+                    self.config.camera.target_height,
+                )
+                time.sleep(0.033)
 
             fps = self.fps_counter.update()
 
-            # Process frame
-            combined_result: CombinedTrackingResult = self.tracker_mgr.process_frame(
-                frame=frame,
-                is_mirrored=self.config.camera.mirror,
-            )
+            # Process frame through active trackers
+            if self.tracker_mgr and self._camera_ready:
+                combined_result: CombinedTrackingResult = self.tracker_mgr.process_frame(
+                    frame=frame,
+                    is_mirrored=self.config.camera.mirror,
+                )
+            else:
+                # Standby combined result
+                active_mode = self.tracker_mgr.mode if self.tracker_mgr else self.config.initial_mode
+                combined_result = CombinedTrackingResult(
+                    face=FaceTrackingResult(detected=False),
+                    hands=HandsTrackingResult(detected=False),
+                    mode=active_mode,
+                )
 
             # Record event transitions
             prev_events_len = len(self.live_logger.events)
             self.event_detector.update(combined_result, fps, self.live_logger)
             curr_events = list(self.live_logger.events)
 
-            # Check if new events were logged
             if len(curr_events) > prev_events_len:
                 new_event = curr_events[-1]
                 self._broadcast_event_threadsafe(new_event)
@@ -156,10 +218,7 @@ class VisionServerManager:
             # Encode frame to JPEG
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
             ret, buffer = cv2.imencode(".jpg", display_frame, encode_param)
-            if ret:
-                jpeg_bytes = buffer.tobytes()
-            else:
-                jpeg_bytes = None
+            jpeg_bytes = buffer.tobytes() if ret else None
 
             # Serialize tracking state
             faces_payload = [
@@ -267,6 +326,8 @@ class VisionServerManager:
             st = self.visualizer.toggle_gestures()
             self.live_logger.log("SYSTEM", f"Gestures {'ENABLED' if st else 'DISABLED'}")
         elif action == "RESET":
+            if not self._camera_ready:
+                self._camera_ready = self.camera.open()
             if self.tracker_mgr:
                 self.tracker_mgr.reset()
             self.event_detector.reset()
@@ -276,15 +337,25 @@ class VisionServerManager:
 manager = VisionServerManager()
 
 
-@app.on_event("startup")
-async def startup_event():
-    manager._loop = asyncio.get_event_loop()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Modern lifespan event handler replacing deprecated startup/shutdown."""
+    manager._loop = asyncio.get_running_loop()
     manager.start()
-
-
-@app.on_event("shutdown")
-def shutdown_event():
+    yield
     manager.stop()
+
+
+app = FastAPI(title="PyGarage Vision Lab Server", lifespan=lifespan)
+
+# Allow CORS for Next.js frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
@@ -327,7 +398,7 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.send_json({
         "type": "TELEMETRY_EVENT",
         "payload": {
-            "id": "init-event",
+            "id": f"init-{int(time.time())}",
             "timestamp": time.strftime("%H:%M:%S"),
             "category": "SYSTEM",
             "message": "Web client connected to PyGarage Vision Server",
